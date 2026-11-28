@@ -24,7 +24,7 @@ streamlit run app.py
 4. Deploy. Buka URL (HTTPS) dari HP untuk memakai gyro.
 
 ## Cara pakai
-1. Buka sidebar (tombol bulat di pojok kanan bawah; di HP di kiri, bawah tab) → login admin.
+1. Buka `https://alamat-app-anda/?admin=1` → login admin (sidebar hanya muncul dengan `?admin=1`).
 2. **Proyek** – isi nama perusahaan, judul proyek, nama pengguna, logo.
 3. **Denah** – tambah lantai (mis. `Lt.3`) + gambar denah (opsional).
 4. **360°** – upload foto panorama equirectangular (rasio 2:1) dari kamera 360 / mode *Photo Sphere* HP.
@@ -52,3 +52,11 @@ static/vendor/    three.js r159 (lokal, tanpa CDN)
 ## Catatan
 - Logo/nama perusahaan di tampilan awal hanya placeholder generik – isi sendiri di tab **Proyek**.
 - Foto 360 otomatis diperkecil (maks 8192 px; HP memakai versi 4096 px) agar ringan.
+
+## Akses admin hanya untuk Anda
+1. Streamlit Cloud ▸ app Anda ▸ **Settings ▸ Secrets**, isi `ADMIN_PASSWORD = "password-kuat"` lalu Save.
+2. Pengunjung biasa tidak melihat panel Admin sama sekali. Anda membukanya lewat `alamat-app/?admin=1` dan login dengan password tadi.
+3. Bagikan ke tim **link tanpa `?admin=1`** (hanya lihat).
+
+## Arah utara / orientasi denah
+Di tab **360°** ▸ buka foto ▸ isi **"Yaw saat menghadap ke ATAS denah"**. Caranya: buka viewer, klik lencana 360°, putar pandangan hingga menghadap arah yang di denah ada di sisi atas, catat angka Yaw, masukkan ke form. Pengaturan X/Y/arah otomatis berlaku untuk semua tanggal di titik yang sama.

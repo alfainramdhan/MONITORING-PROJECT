@@ -20,7 +20,7 @@ st.set_page_config(
     page_title="Project Dashboard – 360° Spatial",
     page_icon="🏗️",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="expanded" if "admin" in st.query_params else "collapsed",
 )
 
 ROOT = Path(__file__).parent
@@ -87,7 +87,9 @@ def is_admin() -> bool:
     except Exception:
         pw = ""
     if not pw:
-        return True  # tidak ada password → admin terbuka (mode lokal/dev)
+        st.warning("⚠️ ADMIN_PASSWORD belum diatur – siapa pun yang tahu link ?admin=1 bisa mengedit. "
+                   "Atur di Settings ▸ Secrets.")
+        return True  # tidak ada password → mode lokal/dev
     if st.session_state.get("admin_ok"):
         return True
     st.markdown("### 🔐 Login Admin")
@@ -174,15 +176,23 @@ def admin_panel(db: dict) -> None:
                     nd = c2.date_input("Tanggal", value=date.fromisoformat(s["date"]))
                     x = st.slider("Posisi X di denah (%)", 0.0, 100.0, float(s["x"]))
                     y = st.slider("Posisi Y di denah (%)", 0.0, 100.0, float(s["y"]))
-                    nn = st.slider(
-                        "Arah tengah foto terhadap denah (°)", -180, 180, int(s.get("north", 0)),
-                        help="Putar kerucut pandang di denah agar searah dengan kenyataan.",
+                    yaw_up = st.number_input(
+                        "Yaw saat menghadap ke ATAS denah (°)", -180.0, 180.0,
+                        float(-s.get("north", 0)), step=5.0,
+                        help="Buka viewer → klik lencana 360° → putar pandangan sampai menghadap ke arah yang "
+                             "di denah ada di sisi ATAS → catat angka Yaw → isi di sini. "
+                             "Kerucut biru di denah akan searah dengan pandangan.",
                     )
+                    nn = -yaw_up
                     st.image(plan_preview(next((f for f in db["floors"] if f["id"] == nf), None), x, y),
                              caption="Pratinjau posisi (simpan untuk menerapkan)")
                     if st.form_submit_button("💾 Simpan"):
+                        old_t, old_f = s["title"], s["floor_id"]
                         s.update(title=nt.strip() or s["title"], floor_id=nf, date=nd.isoformat(),
                                  x=x, y=y, north=nn)
+                        for o in db["scenes"]:   # foto lain di titik yang sama ikut (tanggal berbeda)
+                            if o is not s and o["title"] == old_t and o["floor_id"] == old_f:
+                                o.update(title=s["title"], floor_id=nf, x=x, y=y, north=nn)
                         commit(db, "Tersimpan")
 
                 st.markdown("**Hotspot di dalam foto**")
@@ -219,16 +229,21 @@ def admin_panel(db: dict) -> None:
         with st.form("f_photo", clear_on_submit=True):
             files = st.file_uploader("Foto dokumentasi", type=["jpg", "jpeg", "png", "webp"],
                                      accept_multiple_files=True, key="up_photo")
+            c1, c2 = st.columns(2)
+            pdate = c1.date_input("Tanggal", value=sto.now_jkt().date(), key="ph_date")
+            pslot = c2.radio("Waktu", ["pagi", "sore"], horizontal=True, format_func=str.title,
+                             index=0 if sto.now_jkt().hour < 12 else 1, key="ph_slot")
             cap = st.text_input("Keterangan (opsional)")
             ok = st.form_submit_button("⬆️ Upload foto")
         if ok and files:
             for f in files:
-                sto.add_photo(db, f.getvalue(), cap)
+                sto.add_photo(db, f.getvalue(), cap, pdate.isoformat(), pslot)
             commit(db, f"{len(files)} foto ditambahkan")
         for p in sorted(db["photos"], key=lambda p: p["ts"], reverse=True)[:40]:
             c1, c2, c3 = st.columns([2, 3, 1])
             c1.image(sto.STATIC_DIR / p["thumb"])
-            c2.caption(f"{sto.fmt_ts(p['ts'])}\n\n{p.get('caption', '')}")
+            pd_, ps_ = sto.photo_date_slot(p)
+            c2.caption(f"{pd_} · {ps_.title()}\n\n{p.get('caption', '')}")
             if c3.button("🗑", key=f"dp_{p['id']}"):
                 sto.delete_photo(db, p["id"])
                 commit(db)
@@ -312,9 +327,17 @@ def admin_panel(db: dict) -> None:
 # ───────────────────────── main ─────────────────────────
 db = sto.load_db()
 
-with st.sidebar:
-    if is_admin():
-        admin_panel(db)
+ADMIN_MODE = "admin" in st.query_params   # panel admin hanya muncul di  https://app-anda/?admin=1
+if ADMIN_MODE:
+    with st.sidebar:
+        if is_admin():
+            admin_panel(db)
+else:  # pengunjung biasa: sidebar & tombolnya disembunyikan total
+    st.markdown(
+        "<style>[data-testid='stSidebar'],[data-testid='stExpandSidebarButton'],"
+        "[data-testid='stSidebarCollapsedControl']{display:none !important}</style>",
+        unsafe_allow_html=True,
+    )
 
 payload = sto.build_payload(db)
 html = (ROOT / "viewer.html").read_text(encoding="utf-8")

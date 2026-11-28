@@ -30,12 +30,12 @@ URL_PREFIX = "/app/static"
 
 DEFAULT_DB = {
     "project": {
-        "company": "Nama Kontraktor",
-        "company_sub": "KSO",
-        "title": "Nama Proyek – Central Medical Unit",
-        "subtitle": "Kota / Lokasi  |  Nama Gedung",
-        "user_name": "Nama Anda",
-        "user_role": "Project Manager",
+        "company": "Hutama Karya",
+        "company_sub": "Inovasi Untuk Solusi",
+        "title": "RS ADHYAKSA BALI",
+        "subtitle": "Bali  |  Central Medical Unit",
+        "user_name": "ALFAIN RAMDHAN",
+        "user_role": "OPS 1 DIV INFRA II",
         "logo": "",
     },
     "floors": [],   # {id, name, plan, invert}
@@ -92,9 +92,11 @@ def load_db() -> dict:
     else:
         db = {}
     out = json.loads(json.dumps(DEFAULT_DB))
+    old_defaults = {"Nama Kontraktor", "KSO", "Nama Proyek – Central Medical Unit",
+                    "Kota / Lokasi  |  Nama Gedung", "Nama Anda", "Project Manager"}
     for k, v in db.items():
         if k == "project":
-            out["project"].update(v)
+            out["project"].update({a: b for a, b in v.items() if b not in old_defaults})
         else:
             out[k] = v
     return out
@@ -132,6 +134,11 @@ def _save_jpg(im: Image.Image, rel: str, max_w: int, q: int = 85) -> None:
 
 
 def add_scene(db, data: bytes, title: str, floor_id: str, date: str, x=50.0, y=50.0) -> dict:
+    north = 0
+    for o in db["scenes"]:   # titik yang sama → pakai posisi & arah yang sudah diatur
+        if o["title"] == title and o["floor_id"] == floor_id:
+            x, y, north = o["x"], o["y"], o.get("north", 0)
+            break
     im = _open(data)
     sid = _uid()
     _save_jpg(im, f"scenes/{sid}.jpg", 8192, 85)
@@ -140,7 +147,7 @@ def add_scene(db, data: bytes, title: str, floor_id: str, date: str, x=50.0, y=5
     scene = {
         "id": sid, "title": title, "floor_id": floor_id, "date": date,
         "file": f"scenes/{sid}.jpg", "file_lo": f"scenes/{sid}_lo.jpg",
-        "thumb": f"scenes/{sid}_t.jpg", "x": x, "y": y, "north": 0, "hotspots": [],
+        "thumb": f"scenes/{sid}_t.jpg", "x": x, "y": y, "north": north, "hotspots": [],
         "ratio_ok": abs(im.width / im.height - 2) < 0.05,
     }
     db["scenes"].append(scene)
@@ -157,13 +164,30 @@ def delete_scene(db, sid: str) -> None:
             db["scenes"].remove(s)
 
 
-def add_photo(db, data: bytes, caption: str = "") -> dict:
+SLOTS = {"pagi": "Pagi", "sore": "Sore"}
+
+
+def photo_date_slot(p: dict) -> tuple[str, str]:
+    """Tanggal & sesi foto (foto lama tanpa field ini diturunkan dari timestamp)."""
+    if p.get("date") and p.get("slot") in SLOTS:
+        return p["date"], p["slot"]
+    try:
+        d = datetime.fromisoformat(p["ts"]).astimezone(TZ)
+        return d.date().isoformat(), "pagi" if d.hour < 12 else "sore"
+    except Exception:
+        return now_jkt().date().isoformat(), "pagi"
+
+
+def add_photo(db, data: bytes, caption: str = "", date: str | None = None, slot: str | None = None) -> dict:
     im = _open(data)
+    n = now_jkt()
+    date = date or n.date().isoformat()
+    slot = slot if slot in SLOTS else ("pagi" if n.hour < 12 else "sore")
     pid = _uid()
     _save_jpg(im, f"photos/{pid}.jpg", 2400, 85)
     _save_jpg(im, f"photos/{pid}_t.jpg", 640, 78)
     p = {"id": pid, "file": f"photos/{pid}.jpg", "thumb": f"photos/{pid}_t.jpg",
-         "caption": caption, "ts": now_jkt().isoformat(timespec="seconds")}
+         "caption": caption, "ts": n.isoformat(timespec="seconds"), "date": date, "slot": slot}
     db["photos"].append(p)
     return p
 
@@ -330,16 +354,30 @@ def build_payload(db: dict) -> dict:
                           "label": h.get("label", ""), "text": h.get("text", ""),
                           "file": url(h.get("file", ""))} for h in s.get("hotspots", [])],
         })
-    photos = [{"id": p["id"], "src": url(p["file"]), "thumb": url(p["thumb"]),
-               "caption": p.get("caption", ""), "label": fmt_ts(p["ts"]), "ts": p["ts"],
-               "thumbI": thumbs.inline(p["thumb"]), "srcI": pho.inline(p["file"])}
-              for p in sorted(db["photos"], key=lambda p: p["ts"], reverse=True)]
+    def _pkey(p):
+        d, sl = photo_date_slot(p)
+        return (d, sl == "sore", p["ts"])
+
+    photos = []
+    for p in sorted(db["photos"], key=_pkey, reverse=True):
+        d, sl = photo_date_slot(p)
+        photos.append({
+            "id": p["id"], "src": url(p["file"]), "thumb": url(p["thumb"]),
+            "caption": p.get("caption", ""), "date": d, "slot": sl,
+            "label": f"{datetime.fromisoformat(d).strftime('%b %d, %Y')} · {SLOTS[sl]}", "ts": p["ts"],
+            "thumbI": thumbs.inline(p["thumb"]), "srcI": pho.inline(p["file"])})
     docs = [{"id": d["id"], "name": d["name"], "href": url(d["file"]),
              "size": fmt_size(d["size"]), "label": fmt_ts(d["ts"]), "ts": d["ts"],
              "hrefI": dcs.inline(d["file"])}
             for d in sorted(db["docs"], key=lambda d: d["ts"], reverse=True)]
     p = db["project"]
+    logo = url(p.get("logo", ""))
+    logo_i = thumbs.inline(p["logo"]) if p.get("logo") else ""
+    if not p.get("logo"):  # logo bawaan (assets/logo_hk.png), selalu disisipkan langsung
+        f = ROOT / "assets" / "logo_hk.png"
+        if f.exists():
+            logo = logo_i = _b64(str(f), f.stat().st_mtime)
     return {
-        "project": {**p, "logo": url(p.get("logo", ""))},
+        "project": {**p, "logo": logo, "logoI": logo_i},
         "floors": floors, "scenes": scenes, "photos": photos, "docs": docs,
     }
