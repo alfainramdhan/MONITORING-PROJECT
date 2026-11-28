@@ -319,4 +319,6 @@ with st.sidebar:
 payload = sto.build_payload(db)
 html = (ROOT / "viewer.html").read_text(encoding="utf-8")
 blob = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+three = (ROOT / "static" / "vendor" / "three.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
+html = html.replace("/*__THREE__*/", "").replace("<script></script>", f"<script>{three}</script>", 1)
 render_viewer(html.replace("/*__DATA__*/null", blob))

@@ -5,6 +5,7 @@ Streamlit (server.enableStaticServing = true) pada URL /app/static/...
 """
 from __future__ import annotations
 
+import base64
 import io
 import json
 import re
@@ -12,6 +13,7 @@ import shutil
 import uuid
 import zipfile
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -281,25 +283,60 @@ def restore_backup(data: bytes) -> None:
                 shutil.copyfileobj(src, dst)
 
 
+# ─────────────── cadangan: file disisipkan langsung (data URI) ───────────────
+_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+         "pdf": "application/pdf"}
+
+
+@lru_cache(maxsize=512)
+def _b64(path: str, mtime: float) -> str:
+    p = Path(path)
+    mime = _MIME.get(p.suffix.lstrip(".").lower(), "application/octet-stream")
+    return f"data:{mime};base64," + base64.b64encode(p.read_bytes()).decode()
+
+
+class _Budget:
+    def __init__(self, mb: float):
+        self.left = int(mb * 1024 * 1024)
+
+    def inline(self, rel: str) -> str:
+        """Kembalikan data URI bila masih muat dalam anggaran, kalau tidak string kosong."""
+        if not rel:
+            return ""
+        p = STATIC_DIR / rel
+        try:
+            size = p.stat().st_size
+            if size * 1.37 > self.left:
+                return ""
+            self.left -= int(size * 1.37)
+            return _b64(str(p), p.stat().st_mtime)
+        except OSError:
+            return ""
+
+
 # ─────────────────────── payload untuk viewer ──────────────────────
 def build_payload(db: dict) -> dict:
-    floors = [{"id": f["id"], "name": f["name"], "plan": url(f.get("plan", "")),
+    thumbs, scn, pho, dcs = _Budget(15), _Budget(45), _Budget(25), _Budget(40)
+    floors = [{"id": f["id"], "name": f["name"], "plan": url(f.get("plan", "")), "planI": thumbs.inline(f.get("plan", "")),
                "invert": f.get("invert", True)} for f in db["floors"]]
     scenes = []
     for s in db["scenes"]:
         scenes.append({
             "id": s["id"], "title": s["title"], "floor": s["floor_id"], "date": s["date"],
             "src": url(s["file"]), "srcLo": url(s["file_lo"]), "thumb": url(s["thumb"]),
+            "srcI": scn.inline(s["file_lo"]), "thumbI": thumbs.inline(s["thumb"]),
             "x": s["x"], "y": s["y"], "north": s.get("north", 0),
-            "hotspots": [{"id": h["id"], "type": h["type"], "yaw": h["yaw"], "pitch": h["pitch"],
+            "hotspots": [{"id": h["id"], "fileI": (pho if h["type"] == "photo" else dcs).inline(h.get("file", "")), "type": h["type"], "yaw": h["yaw"], "pitch": h["pitch"],
                           "label": h.get("label", ""), "text": h.get("text", ""),
                           "file": url(h.get("file", ""))} for h in s.get("hotspots", [])],
         })
     photos = [{"id": p["id"], "src": url(p["file"]), "thumb": url(p["thumb"]),
-               "caption": p.get("caption", ""), "label": fmt_ts(p["ts"]), "ts": p["ts"]}
+               "caption": p.get("caption", ""), "label": fmt_ts(p["ts"]), "ts": p["ts"],
+               "thumbI": thumbs.inline(p["thumb"]), "srcI": pho.inline(p["file"])}
               for p in sorted(db["photos"], key=lambda p: p["ts"], reverse=True)]
     docs = [{"id": d["id"], "name": d["name"], "href": url(d["file"]),
-             "size": fmt_size(d["size"]), "label": fmt_ts(d["ts"]), "ts": d["ts"]}
+             "size": fmt_size(d["size"]), "label": fmt_ts(d["ts"]), "ts": d["ts"],
+             "hrefI": dcs.inline(d["file"])}
             for d in sorted(db["docs"], key=lambda d: d["ts"], reverse=True)]
     p = db["project"]
     return {

@@ -320,11 +320,20 @@ body:not([data-tab=spatial]) .hud360{display:none!important}
 <script>
 /* Awalan alamat app: di Streamlit Cloud app berada di /~/+/ , di lokal di / */
 window.BASE = (function(){ try { var p = window.parent.location.pathname; var k = p.indexOf('/~/+/'); return k >= 0 ? p.slice(0, k + 5) : '/'; } catch(e) { return '/'; } })();
-document.write('<scr' + 'ipt src="' + BASE + 'app/static/vendor/three.min.js"></scr' + 'ipt>');
+/* Apakah folder static disajikan server? */
+window.STATIC_OK = (function(){ try { var x = new XMLHttpRequest(); x.open('HEAD', BASE + 'app/static/vendor/three.LICENSE.txt', false); x.send(); return x.status === 200 && !/html/i.test(x.getResponseHeader('content-type') || ''); } catch(e) { return false; } })();
 </script>
-<script>if (!window.THREE) document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js"></scr' + 'ipt>');</script>
+<script>/*__THREE__*/</script>
 <script>
 const D = /*__DATA__*/null;
+if (!window.STATIC_OK) {   // server tidak menyajikan /static → pakai file yang disisipkan langsung
+  const pick = (o, k, ik) => { if (o[ik]) o[k] = o[ik]; else if (o[k] && o[k].startsWith('/app/static/')) o[k] = ''; };
+  D.floors.forEach(f => pick(f, 'plan', 'planI'));
+  D.scenes.forEach(s => { pick(s, 'src', 'srcI'); pick(s, 'srcLo', 'srcI'); pick(s, 'thumb', 'thumbI'); s.hotspots.forEach(h => pick(h, 'file', 'fileI')); });
+  D.photos.forEach(p => { pick(p, 'thumb', 'thumbI'); pick(p, 'src', 'srcI'); if (!p.src) p.src = p.thumb; });
+  D.docs.forEach(d => pick(d, 'href', 'hrefI'));
+  document.addEventListener('DOMContentLoaded', () => setTimeout(() => toast('Mode cadangan: server tidak menyajikan folder static (cek .streamlit/config.toml)', 7000), 1500));
+}
 (function fix(o){ for (const k in o) { const x = o[k]; if (typeof x === 'string') { if (x.startsWith('/app/static/')) o[k] = BASE + x.slice(1); } else if (x && typeof x === 'object') fix(x); } })(D);
 
 /* ============ helpers ============ */
