@@ -317,9 +317,15 @@ body:not([data-tab=spatial]) .hud360{display:none!important}
   <div id="modal"><div class="mb glass" id="mb"></div></div>
 </div>
 
-<script src="/app/static/vendor/three.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js';document.head.appendChild(s)"></script>
+<script>
+/* Awalan alamat app: di Streamlit Cloud app berada di /~/+/ , di lokal di / */
+window.BASE = (function(){ try { var p = window.parent.location.pathname; var k = p.indexOf('/~/+/'); return k >= 0 ? p.slice(0, k + 5) : '/'; } catch(e) { return '/'; } })();
+document.write('<scr' + 'ipt src="' + BASE + 'app/static/vendor/three.min.js"></scr' + 'ipt>');
+</script>
+<script>if (!window.THREE) document.write('<scr' + 'ipt src="https://cdn.jsdelivr.net/npm/three@0.159.0/build/three.min.js"></scr' + 'ipt>');</script>
 <script>
 const D = /*__DATA__*/null;
+(function fix(o){ for (const k in o) { const x = o[k]; if (typeof x === 'string') { if (x.startsWith('/app/static/')) o[k] = BASE + x.slice(1); } else if (x && typeof x === 'object') fix(x); } })(D);
 
 /* ============ helpers ============ */
 const $ = s => document.querySelector(s);
@@ -475,7 +481,7 @@ async function setScene(sc, cap, showLoader = true) {
     const t = await loadTex(pickUrl(cap));
     if (my !== sc.userData.tok) return;
     sc.userData.mat.map = t; sc.userData.mat.color.set(0xffffff); sc.userData.mat.needsUpdate = true;
-  } catch (e) { toast('Gagal memuat foto 360°'); }
+  } catch (e) { toast('Gagal memuat foto 360°: ' + pickUrl(cap), 6000); }
   finally { if (my === sc.userData.tok) $('#load').classList.remove('on'); }
 }
 
