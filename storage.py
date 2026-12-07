@@ -202,6 +202,11 @@ def load_db() -> dict:
             out["project"].update({a: b for a, b in v.items() if b not in old_defaults})
         else:
             out[k] = v
+    if not out["floors"]:
+        out["floors"] = [
+            {"id": f"f{i}", "name": f"Lantai {i}", "plan": "", "invert": True}
+            for i in range(1, 6)
+        ]
     return out
 
 
