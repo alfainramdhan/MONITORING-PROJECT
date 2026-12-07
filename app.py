@@ -238,6 +238,7 @@ def admin_panel(db: dict) -> None:
         with st.form("f_photo", clear_on_submit=True):
             files = st.file_uploader("Foto dokumentasi", type=["jpg", "jpeg", "png", "webp"],
                                      accept_multiple_files=True, key="up_photo")
+            pfid = st.selectbox("Lantai", floor_ids, format_func=floor_label, key="ph_floor")
             c1, c2 = st.columns(2)
             pdate = c1.date_input("Tanggal", value=sto.now_jkt().date(), key="ph_date")
             pslot = c2.radio("Waktu", ["pagi", "sore"], horizontal=True, format_func=str.title,
@@ -246,13 +247,14 @@ def admin_panel(db: dict) -> None:
             ok = st.form_submit_button("⬆️ Upload foto")
         if ok and files:
             for f in files:
-                sto.add_photo(db, f.getvalue(), cap, pdate.isoformat(), pslot)
+                sto.add_photo(db, f.getvalue(), cap, pdate.isoformat(), pslot, pfid)
             commit(db, f"{len(files)} foto ditambahkan")
         for p in sorted(db["photos"], key=lambda p: p["ts"], reverse=True)[:40]:
             c1, c2, c3 = st.columns([2, 3, 1])
             c1.image(_img_src(p["thumb"]))
             pd_, ps_ = sto.photo_date_slot(p)
-            c2.caption(f"{pd_} · {ps_.title()}\n\n{p.get('caption', '')}")
+            fl_lbl = floor_names.get(p.get("floor_id", ""), "Umum")
+            c2.caption(f"**{fl_lbl}** · {pd_} · {ps_.title()}\n\n{p.get('caption', '')}")
             if c3.button("🗑", key=f"dp_{p['id']}"):
                 sto.delete_photo(db, p["id"])
                 commit(db)
@@ -341,7 +343,7 @@ if ADMIN_MODE:
 else:
     st.markdown(
         "<style>[data-testid='stSidebar'],[data-testid='stExpandSidebarButton'],"
-        "[data-testid='stCollapsedControl']{display:none !important}</style>",
+        "[data-testid='stSidebarCollapsedControl']{display:none !important}</style>",
         unsafe_allow_html=True,
     )
 
