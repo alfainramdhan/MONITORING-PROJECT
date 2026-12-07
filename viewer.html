@@ -503,8 +503,7 @@ async function setScene(sc, cap, showLoader = true) {
   try {
     const t = await loadTex(pickUrl(cap));
     if (my !== sc.userData.tok) return;
-    // Tukar sumbu X ke Y langsung di iPad (putar mesh 90° di sumbu Z)
-    sc.userData.mesh.rotation.set(0, 0, isIPad ? Math.PI / 2 : 0);
+    sc.userData.mesh.rotation.set(0, 0, 0);
     sc.userData.mat.map = t; sc.userData.mat.color.set(0xffffff); sc.userData.mat.needsUpdate = true;
   } catch (e) { toast('Gagal memuat foto 360°: ' + pickUrl(cap), 6000); }
   finally { if (my === sc.userData.tok) $('#load').classList.remove('on'); }
@@ -522,8 +521,6 @@ stage.addEventListener('pointermove', e => {
   const p = ptr.get(e.pointerId); if (!p) return;
   let dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; dragMoved += Math.abs(dx) + Math.abs(dy);
   if (ptr.size === 2) { const [a, b] = [...ptr.values()]; fov = clamp(fov0 * pinch0 / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), 28, 100); updFov(); return; }
-  // Tukar sumbu geser X <-> Y khusus di iPad
-  if (isIPad) { const tmp = dx; dx = dy; dy = -tmp; }
   const k = fov / H; lon -= dx * k; velX = -dx * k;
   if (!gyroActive()) { lat = clamp(lat + dy * k, -85, 85); velY = dy * k; }
 });
@@ -571,15 +568,25 @@ $('#fsB').onclick = () => {
 const tmpV = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
 let heading = 0, pitchNow = 0;
 function applyCamera() {
-  if (!ptr.size) { lon += velX; velX *= .92; if (!gyroActive()) { lat = clamp(lat + velY, -85, 85); velY *= .92; } if (Math.abs(velX) < .01) velX = 0; if (Math.abs(velY) < .01) velY = 0; }
+  if (!ptr.size) {
+    lon += velX; velX *= .92;
+    if (!gyroActive()) { lat = clamp(lat + velY, -85, 85); velY *= .92; }
+    if (Math.abs(velX) < .01) velX = 0;
+    if (Math.abs(velY) < .01) velY = 0;
+  }
   camera.position.set(0, 0, 0);
   if (gyroActive()) {
     camera.quaternion.setFromAxisAngle(Y, (gyro.base - lon) * RAD).multiply(devQ);
+    if (isIPad) {
+      camera.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+    }
   } else {
-    const v = fwd(lon * RAD, lat * RAD); camera.lookAt(v.x, v.y, v.z);
+    const v = fwd(lon * RAD, lat * RAD);
+    camera.lookAt(v.x, v.y, v.z);
   }
   camera.getWorldDirection(tmpV);
-  heading = Math.atan2(-tmpV.z, -tmpV.x) * DEG; pitchNow = Math.asin(clamp(tmpV.y, -1, 1)) * DEG;
+  heading = Math.atan2(-tmpV.z, -tmpV.x) * DEG;
+  pitchNow = Math.asin(clamp(tmpV.y, -1, 1)) * DEG;
 }
 
 /* ============ hotspots ============ */
