@@ -1,11 +1,10 @@
-"""Penyimpanan berbasis Cloudflare R2 (S3-compatible) dengan fallback lokal."""
+"""Penyimpanan berbasis Cloudflare R2 (S3 Presigned URL, bebas blokir r2.dev)."""
 from __future__ import annotations
 
 import base64
 import io
 import json
 import re
-import shutil
 import uuid
 import zipfile
 from datetime import datetime
@@ -54,7 +53,6 @@ def _r2_cfg() -> dict | None:
                 "key_id": st.secrets["R2_ACCESS_KEY_ID"],
                 "secret": st.secrets["R2_SECRET_ACCESS_KEY"],
                 "bucket": st.secrets["R2_BUCKET"],
-                "public_url": st.secrets["R2_PUBLIC_URL"].rstrip("/"),
             }
     except Exception:
         pass
@@ -164,11 +162,17 @@ def fmt_ts(iso: str) -> str:
 
 
 def url(rel: str) -> str:
+    """Hasilkan Presigned URL lewat r2.cloudflarestorage.com (aktif 24 jam, bebas blokir r2.dev)."""
     if not rel:
         return ""
+    s3 = _s3_client()
     cfg = _r2_cfg()
-    if cfg:
-        return f"{cfg['public_url']}/{rel}"
+    if s3 and cfg:
+        return s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": cfg["bucket"], "Key": rel},
+            ExpiresIn=86400,
+        )
     return f"{URL_PREFIX}/{rel}"
 
 
