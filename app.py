@@ -6,6 +6,7 @@ Deploy         :  push ke GitHub → https://share.streamlit.io → pilih app.py
 from __future__ import annotations
 
 import hmac
+import io
 import json
 from datetime import date
 from pathlib import Path
@@ -60,14 +61,27 @@ header[data-testid="stHeader"], [data-testid="stToolbar"] { pointer-events:none 
 def render_viewer(html: str) -> None:
     if hasattr(st, "iframe"):
         st.iframe(html, height=800)
-    else:  # Streamlit versi lama
+    else:
         components.html(html, height=800, scrolling=False)
+
+
+def _img_src(rel: str):
+    """Kembalikan URL R2 jika aktif, atau Path lokal jika mode lokal."""
+    if not rel:
+        return ""
+    if sto._r2_cfg():
+        return sto.url(rel)
+    return sto.STATIC_DIR / rel
 
 
 def plan_preview(floor: dict | None, x: float, y: float) -> Image.Image:
     """Pratinjau denah + titik posisi (untuk slider X/Y)."""
     if floor and floor.get("plan"):
-        im = Image.open(sto.STATIC_DIR / floor["plan"]).convert("RGBA")
+        raw = sto._get_bytes(floor["plan"])
+        if raw:
+            im = Image.open(io.BytesIO(raw)).convert("RGBA")
+        else:
+            im = Image.new("RGBA", (800, 500), (30, 41, 59, 255))
         bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
         bg.alpha_composite(im)
         im = bg.convert("RGB")
@@ -89,7 +103,7 @@ def is_admin() -> bool:
     if not pw:
         st.warning("⚠️ ADMIN_PASSWORD belum diatur – siapa pun yang tahu link ?admin=1 bisa mengedit. "
                    "Atur di Settings ▸ Secrets.")
-        return True  # tidak ada password → mode lokal/dev
+        return True
     if st.session_state.get("admin_ok"):
         return True
     st.markdown("### 🔐 Login Admin")
@@ -113,6 +127,8 @@ def commit(db: dict, msg: str | None = None) -> None:
 # ───────────────────────── panel admin (sidebar) ─────────────────────────
 def admin_panel(db: dict) -> None:
     st.markdown("## ⚙️ Admin")
+    if sto._r2_cfg():
+        st.success(f"☁️ Terhubung ke Cloudflare R2 (`{sto._r2_cfg()['bucket']}`)")
     if not db["floors"] and not db["scenes"]:
         st.info("Mulai dari tab **Denah** (opsional) → lalu **360°** untuk upload foto panorama.")
 
@@ -167,7 +183,7 @@ def admin_panel(db: dict) -> None:
             st.caption("Belum ada.")
         for s in sorted(db["scenes"], key=lambda s: (s["title"], s["date"])):
             with st.expander(f"{s['title']} · {s['date']}"):
-                st.image(sto.STATIC_DIR / s["thumb"])
+                st.image(_img_src(s["thumb"]))
                 with st.form(f"e_{s['id']}"):
                     nt = st.text_input("Nama titik", s["title"])
                     c1, c2 = st.columns(2)
@@ -190,7 +206,7 @@ def admin_panel(db: dict) -> None:
                         old_t, old_f = s["title"], s["floor_id"]
                         s.update(title=nt.strip() or s["title"], floor_id=nf, date=nd.isoformat(),
                                  x=x, y=y, north=nn)
-                        for o in db["scenes"]:   # foto lain di titik yang sama ikut (tanggal berbeda)
+                        for o in db["scenes"]:
                             if o is not s and o["title"] == old_t and o["floor_id"] == old_f:
                                 o.update(title=s["title"], floor_id=nf, x=x, y=y, north=nn)
                         commit(db, "Tersimpan")
@@ -241,7 +257,7 @@ def admin_panel(db: dict) -> None:
             commit(db, f"{len(files)} foto ditambahkan")
         for p in sorted(db["photos"], key=lambda p: p["ts"], reverse=True)[:40]:
             c1, c2, c3 = st.columns([2, 3, 1])
-            c1.image(sto.STATIC_DIR / p["thumb"])
+            c1.image(_img_src(p["thumb"]))
             pd_, ps_ = sto.photo_date_slot(p)
             c2.caption(f"{pd_} · {ps_.title()}\n\n{p.get('caption', '')}")
             if c3.button("🗑", key=f"dp_{p['id']}"):
@@ -304,10 +320,13 @@ def admin_panel(db: dict) -> None:
 
     # ---- backup ----
     with tbak:
-        st.warning(
-            "Di Streamlit Community Cloud, file yang diupload **hilang saat app restart/redeploy**. "
-            "Unduh backup berkala, lalu restore bila perlu."
-        )
+        if sto._r2_cfg():
+            st.info("Data sudah tersimpan permanen di Cloudflare R2. Fitur di bawah tetap bisa dipakai untuk arsip offline (.zip).")
+        else:
+            st.warning(
+                "Di Streamlit Community Cloud, file yang diupload **hilang saat app restart/redeploy**. "
+                "Unduh backup berkala, lalu restore bila perlu."
+            )
         if st.button("📦 Siapkan backup (.zip)"):
             st.session_state["bak"] = sto.make_backup()
         if st.session_state.get("bak"):
@@ -327,12 +346,12 @@ def admin_panel(db: dict) -> None:
 # ───────────────────────── main ─────────────────────────
 db = sto.load_db()
 
-ADMIN_MODE = "admin" in st.query_params   # panel admin hanya muncul di  https://app-anda/?admin=1
+ADMIN_MODE = "admin" in st.query_params
 if ADMIN_MODE:
     with st.sidebar:
         if is_admin():
             admin_panel(db)
-else:  # pengunjung biasa: sidebar & tombolnya disembunyikan total
+else:
     st.markdown(
         "<style>[data-testid='stSidebar'],[data-testid='stExpandSidebarButton'],"
         "[data-testid='stSidebarCollapsedControl']{display:none !important}</style>",
