@@ -1,8 +1,4 @@
-"""Dashboard Proyek – 360° Spatial / Gallery / Documents (Glass UI).
-
-Jalankan lokal :  streamlit run app.py
-Deploy         :  push ke GitHub → https://share.streamlit.io → pilih app.py
-"""
+"""Dashboard Proyek – 360° Spatial / Gallery / Documents (Glass UI)."""
 from __future__ import annotations
 
 import hmac
@@ -19,7 +15,6 @@ import storage as sto
 
 
 def _check_admin_param() -> bool:
-    """Cek parameter URL ?admin=1 atau ?admin=true."""
     val = str(st.query_params.get("admin", "")).lower().strip()
     return ("admin" in st.query_params) and val not in ("0", "false", "no")
 
@@ -39,23 +34,21 @@ ROOT = Path(__file__).parent
 CSS_FULLSCREEN = (
     "<style>"
     "html, body, .stApp { background:#0b1220 !important; }"
-    "header[data-testid='stHeader'] { background:transparent !important; z-index:1000002 !important; height:2.6rem; }"
+    "header[data-testid='stHeader'] { background:transparent !important; z-index:1000002 !important; height:3.2rem; }"
     "header[data-testid='stHeader'] * { color:#fff !important; }"
     "[data-testid='stDecoration'], [data-testid='stMainMenu'], [data-testid='stAppDeployButton'],"
     "[data-testid='stToolbarActions'], [data-testid='stStatusWidget'], #MainMenu, footer { display:none !important; }"
-    "header[data-testid='stHeader'], [data-testid='stToolbar'] { pointer-events:none !important; }"
-    "[data-testid='stExpandSidebarButton'] {"
-    "  pointer-events:auto !important; position:fixed !important; right:16px; bottom:16px; left:auto !important; top:auto !important;"
-    "  width:46px; height:46px; border-radius:50% !important; background:rgba(255,255,255,.16) !important;"
-    "  border:1px solid rgba(255,255,255,.32) !important; backdrop-filter:blur(18px) saturate(180%);"
-    "  -webkit-backdrop-filter:blur(18px) saturate(180%); box-shadow:0 8px 30px rgba(0,0,0,.3);"
-    "  display:flex !important; align-items:center; justify-content:center; z-index:1000003 !important; }"
-    "[data-testid='stExpandSidebarButton'] * { color:#fff !important; }"
-    "@media (max-width:700px){ [data-testid='stExpandSidebarButton']{ left:10px !important; right:auto !important; top:190px !important; bottom:auto !important; width:40px; height:40px; } }"
+    "[data-testid='stExpandSidebarButton'], [data-testid='collapsedControl'] {"
+    "  pointer-events:auto !important; position:fixed !important; left:18px !important; top:18px !important;"
+    "  width:46px !important; height:46px !important; border-radius:50% !important;"
+    "  background:rgba(79,124,255,.9) !important; border:2px solid #fff !important;"
+    "  box-shadow:0 6px 24px rgba(0,0,0,.5) !important; display:flex !important;"
+    "  align-items:center !important; justify-content:center !important; z-index:1000005 !important; }"
+    "[data-testid='stExpandSidebarButton'] *, [data-testid='collapsedControl'] * { color:#fff !important; }"
     "[data-testid='stMainBlockContainer'], .block-container, [data-testid='stMain'] > div { padding:0 !important; max-width:100% !important; }"
     "[data-testid='stMain'] iframe { position:fixed !important; inset:0 !important; width:100vw !important; height:100vh !important; height:100dvh !important; border:0 !important; z-index:1 !important; }"
-    "[data-testid='stSidebar'] { z-index:1000001 !important; }"
-    "[data-testid='stSidebar'][aria-expanded='true'] { min-width:min(400px,100vw); }"
+    "[data-testid='stSidebar'] { z-index:1000004 !important; }"
+    "[data-testid='stSidebar'][aria-expanded='true'] { min-width:min(420px,100vw); }"
     "</style>"
 )
 st.markdown(CSS_FULLSCREEN, unsafe_allow_html=True)
@@ -70,7 +63,6 @@ def render_viewer(html: str) -> None:
 
 
 def _img_src(rel: str):
-    """Kembalikan URL R2 jika aktif, atau Path lokal jika mode lokal."""
     if not rel:
         return ""
     if sto._r2_cfg():
@@ -79,7 +71,6 @@ def _img_src(rel: str):
 
 
 def plan_preview(floor: dict | None, x: float, y: float) -> Image.Image:
-    """Pratinjau denah + titik posisi (untuk slider X/Y)."""
     if floor and floor.get("plan"):
         raw = sto._get_bytes(floor["plan"])
         if raw:
@@ -105,8 +96,7 @@ def is_admin() -> bool:
     except Exception:
         pw = ""
     if not pw:
-        st.warning("⚠️ ADMIN_PASSWORD belum diatur – siapa pun yang tahu link ?admin=1 bisa mengedit. "
-                   "Atur di Settings ▸ Secrets.")
+        st.warning("⚠️ ADMIN_PASSWORD belum diatur di Settings ▸ Secrets.")
         return True
     if st.session_state.get("admin_ok"):
         return True
@@ -203,9 +193,6 @@ def admin_panel(db: dict) -> None:
                     yaw_up = st.number_input(
                         "Yaw saat menghadap ke ATAS denah (°)", -180.0, 180.0,
                         float(-s.get("north", 0)), step=5.0,
-                        help="Buka viewer → klik lencana 360° → putar pandangan sampai menghadap ke arah yang "
-                             "di denah ada di sisi ATAS → catat angka Yaw → isi di sini. "
-                             "Kerucut biru di denah akan searah dengan pandangan.",
                     )
                     nn = -yaw_up
                     st.image(plan_preview(next((f for f in db["floors"] if f["id"] == nf), None), x, y),
@@ -220,8 +207,6 @@ def admin_panel(db: dict) -> None:
                         commit(db, "Tersimpan")
 
                 st.markdown("**Hotspot di dalam foto**")
-                st.caption("Buka viewer, klik lencana “360°” untuk menampilkan nilai Yaw/Pitch arah pandang saat ini, "
-                           "lalu isi di sini.")
                 for h in s.get("hotspots", []):
                     c1, c2 = st.columns([4, 1])
                     c1.write(f"{ {'photo': '🖼️', 'doc': '📄', 'note': '⛑️'}[h['type']] } "
@@ -329,12 +314,7 @@ def admin_panel(db: dict) -> None:
     # ---- backup ----
     with tbak:
         if sto._r2_cfg():
-            st.info("Data sudah tersimpan permanen di Cloudflare R2. Fitur di bawah tetap bisa dipakai untuk arsip offline (.zip).")
-        else:
-            st.warning(
-                "Di Streamlit Community Cloud, file yang diupload **hilang saat app restart/redeploy**. "
-                "Unduh backup berkala, lalu restore bila perlu."
-            )
+            st.info("Data sudah tersimpan permanen di Cloudflare R2.")
         if st.button("📦 Siapkan backup (.zip)"):
             st.session_state["bak"] = sto.make_backup()
         if st.session_state.get("bak"):
@@ -361,7 +341,7 @@ if ADMIN_MODE:
 else:
     st.markdown(
         "<style>[data-testid='stSidebar'],[data-testid='stExpandSidebarButton'],"
-        "[data-testid='stSidebarCollapsedControl']{display:none !important}</style>",
+        "[data-testid='stCollapsedControl']{display:none !important}</style>",
         unsafe_allow_html=True,
     )
 
