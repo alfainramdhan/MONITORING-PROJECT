@@ -302,8 +302,6 @@ body:not([data-tab=spatial]) .hud360{display:none!important}
     <button class="nav glass" id="next" aria-label="Berikutnya"></button>
     <div id="yp" class="glass"></div>
 
-
-
     <section id="fp" class="glass">
       <div class="fh"><span id="fpI"></span><b id="fpT"></b><select id="fpS"></select><button id="fpX" title="Perbesar"></button></div>
       <div id="plan"></div>
@@ -335,13 +333,12 @@ window.STATIC_OK = (function(){ try { var x = new XMLHttpRequest(); x.open('HEAD
 <script>/*__THREE__*/</script>
 <script>
 const D = /*__DATA__*/null;
-if (!window.STATIC_OK) {   // server tidak menyajikan /static → pakai file yang disisipkan langsung
+if (!window.STATIC_OK) {
   const pick = (o, k, ik) => { if (o[ik]) o[k] = o[ik]; else if (o[k] && o[k].startsWith('/app/static/')) o[k] = ''; };
   D.floors.forEach(f => pick(f, 'plan', 'planI'));
   D.scenes.forEach(s => { pick(s, 'src', 'srcI'); pick(s, 'srcLo', 'srcI'); pick(s, 'thumb', 'thumbI'); s.hotspots.forEach(h => pick(h, 'file', 'fileI')); });
   D.photos.forEach(p => { pick(p, 'thumb', 'thumbI'); pick(p, 'src', 'srcI'); if (!p.src) p.src = p.thumb; });
   D.docs.forEach(d => pick(d, 'href', 'hrefI')); pick(D.project, 'logo', 'logoI');
-  document.addEventListener('DOMContentLoaded', () => setTimeout(() => toast('Mode cadangan: server tidak menyajikan folder static (cek .streamlit/config.toml)', 7000), 1500));
 }
 (function fix(o){ for (const k in o) { const x = o[k]; if (typeof x === 'string') { if (x.startsWith('/app/static/')) o[k] = BASE + x.slice(1); } else if (x && typeof x === 'object') fix(x); } })(D);
 
@@ -403,7 +400,6 @@ const demo = !D.scenes.length;
 const floors = D.floors;
 const floorOf = id => floors.find(f => f.id === id);
 
-// grup foto per "titik" (lantai + nama)  → timeline
 const spotMap = new Map();
 for (const s of D.scenes) {
   const k = s.floor + '||' + s.title;
@@ -621,7 +617,7 @@ function buildFloor() {
 }
 function updCone() {
   const c = document.querySelector('.pin.cur .cone'); if (!c) return;
-  const a = Math.round((heading + (curCap.north || 0)) * 2) / 2;   // yaw 0 = tengah foto
+  const a = Math.round((heading + (curCap.north || 0)) * 2) / 2;
   if (a !== lastCone) { c.style.transform = `rotate(${a}deg)`; lastCone = a; }
 }
 $('#fpX').onclick = () => $('#fp').classList.toggle('big');
@@ -707,26 +703,14 @@ $('#cmpb').onclick = () => toggleCompare();
   dv.addEventListener('pointerup', () => drag = false); dv.addEventListener('pointercancel', () => drag = false);
 }
 
-/* ============ right panel / gallery / documents ============ */
+/* ============ gallery / documents ============ */
 function thumbHTML(p, i) { return `<div class="th" data-i="${i}"><img loading="lazy" src="${esc(p.thumb)}" alt="${esc(p.caption)}"><div class="dt">${I.cal}<span>${esc(p.label)}</span></div></div>`; }
 function docRowHTML(d, big) {
   return `<a class="dr" href="${esc(d.href)}" download="${esc(d.name)}" target="_blank" rel="noopener">${extBadge(d.name)}
     <div class="n">${esc(d.name)}${big ? `<span class="sub">${esc(d.label)}</span>` : ''}</div><div class="s">${esc(d.size)}</div><div class="dl">${I.dl}</div></a>`;
 }
-function buildPanel() {
-  const ph = D.photos.slice(0, 4), dc = D.docs.slice(0, 4);
-  $('#panel').innerHTML = `
-    <div class="ph">${I.img}<b id="pgT">Site Progress – Daily Documentation</b>
-      <span class="morew" style="position:relative"><button class="more" id="more" aria-label="Menu">⋯</button><div class="menu glass" id="menu" style="display:none"><button data-a="g">Lihat semua foto</button><button data-a="d">Lihat semua dokumen</button></div></span></div>
-    ${ph.length ? `<div class="pg">${ph.map((p, i) => thumbHTML(p, i)).join('')}</div>` : '<div class="empty">Belum ada foto dokumentasi.<br>Upload lewat sidebar ▸ Admin ▸ Foto Harian.</div>'}
-    <div class="docs"><div class="ph">${I.folder}<b id="pdT">Project Documents</b></div>
-    ${dc.length ? dc.map(d => docRowHTML(d)).join('') : '<div class="empty">Belum ada dokumen.</div>'}</div>`;
-  $('#panel').querySelectorAll('.pg .th').forEach(t => t.onclick = () => openLightbox(D.photos.map(p => ({src:p.src, label:p.label + (p.caption ? ' · ' + p.caption : '')})), +t.dataset.i));
-  $('#pgT').onclick = () => setTab('gallery'); $('#pdT').onclick = () => setTab('docs');
-  const menu = $('#menu'); $('#more').onclick = () => { menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; };
-  menu.querySelectorAll('button').forEach(b => b.onclick = () => { setTab(b.dataset.a === 'g' ? 'gallery' : 'docs'); menu.style.display = 'none'; });
-}
-const gs = {date:null, slot:null};
+
+const gs = {floor:null, date:null, slot:null};
 const SLOT = {pagi:'Pagi', sore:'Sore'};
 const SLOT_ICON = {pagi:'☀️', sore:'🌇'};
 function folderHTML(attr, title, sub, cover) {
@@ -734,31 +718,57 @@ function folderHTML(attr, title, sub, cover) {
 }
 function buildGallery() {
   const g = $('#vg'), P = D.photos;
-  const dts = [...new Set(P.map(p => p.date))].sort().reverse();
+  const floorList = D.floors.length
+    ? D.floors.map(f => ({id: f.id, name: f.name}))
+    : ['Lantai 1', 'Lantai 2', 'Lantai 3', 'Lantai 4', 'Lantai 5'].map((n, i) => ({id: 'f' + (i + 1), name: n}));
+  if (P.some(p => !p.floor || !floorList.some(f => f.id === p.floor))) {
+    floorList.push({id: '', name: 'Umum / Belum Dipilih'});
+  }
+  const fName = id => floorList.find(f => f.id === id)?.name || 'Umum';
+  const crumb = (f, d, s) => `<div class="crumb"><button data-go="root">Gallery</button>${f !== null ? `<i>›</i><button data-go="floor">${esc(fName(f))}</button>` : ''}${d ? `<i>›</i><button data-go="date">${esc(fmtDate(d))}</button>` : ''}${s ? `<i>›</i><span>${esc(SLOT[s])}</span>` : ''}</div>`;
+
   let head = '', body = '';
-  const crumb = (a, b) => `<div class="crumb"><button data-go="root">Gallery</button>${a ? `<i>›</i><button data-go="date">${esc(a)}</button>` : ''}${b ? `<i>›</i><span>${esc(b)}</span>` : ''}</div>`;
-  if (!P.length) {
-    head = `<div class="vh"><h2>Gallery</h2></div>`; body = '<div class="empty">Belum ada foto. Upload lewat sidebar ▸ Admin ▸ Foto Harian.</div>';
+  if (gs.floor === null) {
+    head = `<div class="vh"><h2>Gallery <span class="cnt">· ${P.length} foto · ${floorList.length} lantai</span></h2></div>`;
+    body = `<div class="fg">${floorList.map(fl => {
+      const a = P.filter(p => (p.floor || '') === fl.id);
+      return folderHTML(`data-f="${esc(fl.id)}"`, fl.name, a.length ? `${a.length} foto` : 'Kosong', a[0] && a[0].thumb);
+    }).join('')}</div>`;
   } else if (!gs.date) {
-    head = `<div class="vh"><h2>Gallery <span class="cnt">· ${P.length} foto · ${dts.length} folder tanggal</span></h2></div>`;
-    body = `<div class="fg">${dts.map(d => { const a = P.filter(p => p.date === d); return folderHTML(`data-d="${d}"`, fmtDate(d), `${a.length} foto`, a[0].thumb); }).join('')}</div>`;
+    const a = P.filter(p => (p.floor || '') === gs.floor);
+    const dts = [...new Set(a.map(p => p.date))].sort().reverse();
+    head = `<div class="vh">${crumb(gs.floor, null, null)}</div>`;
+    body = dts.length
+      ? `<div class="fg">${dts.map(d => { const b = a.filter(p => p.date === d); return folderHTML(`data-d="${d}"`, fmtDate(d), `${b.length} foto`, b[0].thumb); }).join('')}</div>`
+      : `<div class="empty">Belum ada foto untuk ${esc(fName(gs.floor))}.</div>`;
   } else if (!gs.slot) {
-    const a = P.filter(p => p.date === gs.date);
-    head = `<div class="vh">${crumb(fmtDate(gs.date))}</div>`;
+    const a = P.filter(p => (p.floor || '') === gs.floor && p.date === gs.date);
+    head = `<div class="vh">${crumb(gs.floor, gs.date, null)}</div>`;
     body = `<div class="fg">${['pagi', 'sore'].map(s => { const b = a.filter(p => p.slot === s); return folderHTML(`data-s="${s}"`, `${SLOT_ICON[s]} ${SLOT[s]}`, b.length ? `${b.length} foto` : 'Kosong', b[0] && b[0].thumb); }).join('')}</div>`;
   } else {
-    const a = P.filter(p => p.date === gs.date && p.slot === gs.slot);
-    head = `<div class="vh">${crumb(fmtDate(gs.date), SLOT[gs.slot])}</div>`;
+    const a = P.filter(p => (p.floor || '') === gs.floor && p.date === gs.date && p.slot === gs.slot);
+    head = `<div class="vh">${crumb(gs.floor, gs.date, gs.slot)}</div>`;
     body = a.length ? `<div class="gg">${a.map(p => thumbHTML(p, P.indexOf(p))).join('')}</div>` : '<div class="empty">Folder ini kosong.</div>';
   }
   g.innerHTML = head + body;
-  g.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'root') { gs.date = null; gs.slot = null; } else gs.slot = null; buildGallery(); });
-  g.querySelectorAll('[data-d]').forEach(f => f.onclick = () => { gs.date = f.dataset.d; gs.slot = null; buildGallery(); });
-  g.querySelectorAll('[data-s]').forEach(f => f.onclick = () => { gs.slot = f.dataset.s; buildGallery(); });
-  const cur = P.filter(p => p.date === gs.date && p.slot === gs.slot);
-  g.querySelectorAll('.th').forEach(t => t.onclick = () => { const it = P[+t.dataset.i]; openLightbox(cur.map(p => ({src:p.src, label:p.label + (p.caption ? ' · ' + p.caption : '')})), cur.indexOf(it)); });
+  g.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
+    const t = b.dataset.go;
+    if (t === 'root') { gs.floor = null; gs.date = null; gs.slot = null; }
+    else if (t === 'floor') { gs.date = null; gs.slot = null; }
+    else if (t === 'date') { gs.slot = null; }
+    buildGallery();
+  });
+  g.querySelectorAll('[data-f]').forEach(el => el.onclick = () => { gs.floor = el.dataset.f; gs.date = null; gs.slot = null; buildGallery(); });
+  g.querySelectorAll('[data-d]').forEach(el => el.onclick = () => { gs.date = el.dataset.d; gs.slot = null; buildGallery(); });
+  g.querySelectorAll('[data-s]').forEach(el => el.onclick = () => { gs.slot = el.dataset.s; buildGallery(); });
+  const cur = P.filter(p => (p.floor || '') === gs.floor && p.date === gs.date && p.slot === gs.slot);
+  g.querySelectorAll('.th').forEach(t => t.onclick = () => {
+    const it = P[+t.dataset.i];
+    openLightbox(cur.map(p => ({src:p.src, label:p.label + (p.caption ? ' · ' + p.caption : '')})), cur.indexOf(it));
+  });
   g.scrollTop = 0;
 }
+
 function buildDocs() {
   const v = $('#vd');
   v.innerHTML = `<div class="vh"><h2>Documents <span style="opacity:.6;font-weight:500;font-size:16px">· ${D.docs.length} file</span></h2><input id="q" placeholder="Cari dokumen…"></div><div class="dg" id="dl"></div>`;
@@ -795,7 +805,6 @@ addEventListener('keydown', e => {
 /* ============ render loop ============ */
 function frame() {
   requestAnimationFrame(frame);
-  if (tab === 'docs' && !compare) { /* tetap render latar */ }
   applyCamera();
   if (compare) {
     const sx = Math.round(cmpX * W);
