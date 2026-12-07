@@ -1,8 +1,4 @@
-"""Penyimpanan sederhana berbasis file (JSON + folder static/).
-
-Semua file media disimpan di ./static supaya bisa disajikan langsung oleh
-Streamlit (server.enableStaticServing = true) pada URL /app/static/...
-"""
+"""Penyimpanan berbasis Cloudflare R2 (S3-compatible) dengan fallback lokal."""
 from __future__ import annotations
 
 import base64
@@ -17,9 +13,13 @@ from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import boto3
+import streamlit as st
+from botocore.client import Config
+from botocore.exceptions import ClientError
 from PIL import Image, ImageOps
 
-Image.MAX_IMAGE_PIXELS = 600_000_000  # foto 360 resolusi tinggi
+Image.MAX_IMAGE_PIXELS = 600_000_000
 
 ROOT = Path(__file__).parent
 DATA_DIR = ROOT / "data"
@@ -38,11 +38,96 @@ DEFAULT_DB = {
         "user_role": "OPS 1 DIV INFRA II",
         "logo": "",
     },
-    "floors": [],   # {id, name, plan, invert}
-    "scenes": [],   # {id, title, floor_id, date, file, file_lo, thumb, x, y, north, hotspots[]}
-    "photos": [],   # {id, file, thumb, caption, ts}
-    "docs": [],     # {id, name, file, size, ts}
+    "floors": [],
+    "scenes": [],
+    "photos": [],
+    "docs": [],
 }
+
+
+# ───────────────────────────── R2 CONFIG ─────────────────────────────
+def _r2_cfg() -> dict | None:
+    try:
+        if "R2_BUCKET" in st.secrets and st.secrets["R2_BUCKET"]:
+            return {
+                "endpoint": st.secrets["R2_ENDPOINT"].rstrip("/"),
+                "key_id": st.secrets["R2_ACCESS_KEY_ID"],
+                "secret": st.secrets["R2_SECRET_ACCESS_KEY"],
+                "bucket": st.secrets["R2_BUCKET"],
+                "public_url": st.secrets["R2_PUBLIC_URL"].rstrip("/"),
+            }
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_resource
+def _s3_client():
+    cfg = _r2_cfg()
+    if not cfg:
+        return None
+    return boto3.client(
+        "s3",
+        endpoint_url=cfg["endpoint"],
+        aws_access_key_id=cfg["key_id"],
+        aws_secret_access_key=cfg["secret"],
+        config=Config(signature_version="s3v4"),
+        region_name="auto",
+    )
+
+
+def _guess_mime(rel: str) -> str:
+    ext = Path(rel).suffix.lstrip(".").lower()
+    return {
+        "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+        "webp": "image/webp", "pdf": "application/pdf", "json": "application/json",
+    }.get(ext, "application/octet-stream")
+
+
+def _put_bytes(rel: str, data: bytes, content_type: str | None = None) -> None:
+    s3 = _s3_client()
+    cfg = _r2_cfg()
+    if s3 and cfg:
+        s3.put_object(
+            Bucket=cfg["bucket"],
+            Key=rel,
+            Body=data,
+            ContentType=content_type or _guess_mime(rel),
+        )
+    else:
+        path = STATIC_DIR / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def _get_bytes(rel: str) -> bytes | None:
+    s3 = _s3_client()
+    cfg = _r2_cfg()
+    if s3 and cfg:
+        try:
+            res = s3.get_object(Bucket=cfg["bucket"], Key=rel)
+            return res["Body"].read()
+        except ClientError:
+            return None
+    p = STATIC_DIR / rel
+    return p.read_bytes() if p.exists() else None
+
+
+def _rm(rel: str) -> None:
+    if not rel:
+        return
+    s3 = _s3_client()
+    cfg = _r2_cfg()
+    if s3 and cfg:
+        try:
+            s3.delete_object(Bucket=cfg["bucket"], Key=rel)
+        except Exception:
+            pass
+    else:
+        try:
+            (STATIC_DIR / rel).unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 # ───────────────────────────── helpers ─────────────────────────────
@@ -79,18 +164,33 @@ def fmt_ts(iso: str) -> str:
 
 
 def url(rel: str) -> str:
-    return f"{URL_PREFIX}/{rel}" if rel else ""
+    if not rel:
+        return ""
+    cfg = _r2_cfg()
+    if cfg:
+        return f"{cfg['public_url']}/{rel}"
+    return f"{URL_PREFIX}/{rel}"
 
 
 # ───────────────────────────── database ────────────────────────────
 def load_db() -> dict:
-    if DB_FILE.exists():
+    raw_text = ""
+    s3 = _s3_client()
+    cfg = _r2_cfg()
+    if s3 and cfg:
         try:
-            db = json.loads(DB_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            db = {}
-    else:
+            res = s3.get_object(Bucket=cfg["bucket"], Key="data/project.json")
+            raw_text = res["Body"].read().decode("utf-8")
+        except ClientError:
+            raw_text = ""
+    elif DB_FILE.exists():
+        raw_text = DB_FILE.read_text(encoding="utf-8")
+
+    try:
+        db = json.loads(raw_text) if raw_text else {}
+    except Exception:
         db = {}
+
     out = json.loads(json.dumps(DEFAULT_DB))
     old_defaults = {"Nama Kontraktor", "KSO", "Nama Proyek – Central Medical Unit",
                     "Kota / Lokasi  |  Nama Gedung", "Nama Anda", "Project Manager"}
@@ -103,18 +203,21 @@ def load_db() -> dict:
 
 
 def save_db(db: dict) -> None:
-    DATA_DIR.mkdir(exist_ok=True)
-    tmp = DB_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(db, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(DB_FILE)
-
-
-def _rm(rel: str) -> None:
-    if rel:
-        try:
-            (STATIC_DIR / rel).unlink(missing_ok=True)
-        except Exception:
-            pass
+    payload = json.dumps(db, indent=2, ensure_ascii=False).encode("utf-8")
+    s3 = _s3_client()
+    cfg = _r2_cfg()
+    if s3 and cfg:
+        s3.put_object(
+            Bucket=cfg["bucket"],
+            Key="data/project.json",
+            Body=payload,
+            ContentType="application/json",
+        )
+    else:
+        DATA_DIR.mkdir(exist_ok=True)
+        tmp = DB_FILE.with_suffix(".tmp")
+        tmp.write_bytes(payload)
+        tmp.replace(DB_FILE)
 
 
 # ───────────────────────────── images ──────────────────────────────
@@ -128,21 +231,21 @@ def _save_jpg(im: Image.Image, rel: str, max_w: int, q: int = 85) -> None:
     im = im.copy()
     if im.width > max_w:
         im = im.resize((max_w, round(im.height * max_w / im.width)), Image.LANCZOS)
-    path = STATIC_DIR / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    im.save(path, "JPEG", quality=q, optimize=True, progressive=True)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=q, optimize=True, progressive=True)
+    _put_bytes(rel, buf.getvalue(), "image/jpeg")
 
 
 def add_scene(db, data: bytes, title: str, floor_id: str, date: str, x=50.0, y=50.0) -> dict:
     north = 0
-    for o in db["scenes"]:   # titik yang sama → pakai posisi & arah yang sudah diatur
+    for o in db["scenes"]:
         if o["title"] == title and o["floor_id"] == floor_id:
             x, y, north = o["x"], o["y"], o.get("north", 0)
             break
     im = _open(data)
     sid = _uid()
     _save_jpg(im, f"scenes/{sid}.jpg", 8192, 85)
-    _save_jpg(im, f"scenes/{sid}_lo.jpg", 4096, 82)   # untuk HP / GPU kecil
+    _save_jpg(im, f"scenes/{sid}_lo.jpg", 4096, 82)
     _save_jpg(im, f"scenes/{sid}_t.jpg", 640, 78)
     scene = {
         "id": sid, "title": title, "floor_id": floor_id, "date": date,
@@ -168,7 +271,6 @@ SLOTS = {"pagi": "Pagi", "sore": "Sore"}
 
 
 def photo_date_slot(p: dict) -> tuple[str, str]:
-    """Tanggal & sesi foto (foto lama tanpa field ini diturunkan dari timestamp)."""
     if p.get("date") and p.get("slot") in SLOTS:
         return p["date"], p["slot"]
     try:
@@ -203,9 +305,7 @@ def add_doc(db, name: str, data: bytes) -> dict:
     did = _uid()
     clean = safe_name(name)
     rel = f"docs/{did}_{clean}"
-    path = STATIC_DIR / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
+    _put_bytes(rel, data)
     d = {"id": did, "name": Path(name).name, "file": rel, "size": len(data),
          "ts": now_jkt().isoformat(timespec="seconds")}
     db["docs"].append(d)
@@ -221,7 +321,6 @@ def delete_doc(db, did: str) -> None:
 
 def add_hotspot(scene: dict, kind: str, yaw: float, pitch: float, label: str,
                 text: str = "", filename: str = "", data: bytes | None = None) -> dict:
-    """kind: photo | doc | note. Lampiran (foto/dokumen) disimpan di static/."""
     hid = _uid()
     rel = ""
     if data and kind == "photo":
@@ -229,8 +328,7 @@ def add_hotspot(scene: dict, kind: str, yaw: float, pitch: float, label: str,
         _save_jpg(_open(data), rel, 2400, 85)
     elif data and kind == "doc":
         rel = f"docs/hs_{hid}_{safe_name(filename)}"
-        (STATIC_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
-        (STATIC_DIR / rel).write_bytes(data)
+        _put_bytes(rel, data)
     h = {"id": hid, "type": kind, "yaw": yaw, "pitch": pitch, "label": label,
          "text": text, "file": rel}
     scene.setdefault("hotspots", []).append(h)
@@ -252,8 +350,9 @@ def add_floor(db, name: str, plan: bytes | None, invert: bool = True) -> dict:
         im = Image.open(io.BytesIO(plan)).convert("RGBA")
         if im.width > 1600:
             im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
-        (STATIC_DIR / "plans").mkdir(parents=True, exist_ok=True)
-        im.save(STATIC_DIR / rel, "PNG", optimize=True)
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        _put_bytes(rel, buf.getvalue(), "image/png")
     f = {"id": fid, "name": name, "plan": rel, "invert": invert}
     db["floors"].append(f)
     return f
@@ -274,24 +373,39 @@ def set_logo(db, data: bytes) -> None:
     rel = f"brand/logo_{_uid()}.png"
     im = Image.open(io.BytesIO(data)).convert("RGBA")
     im.thumbnail((512, 512))
-    (STATIC_DIR / "brand").mkdir(parents=True, exist_ok=True)
-    im.save(STATIC_DIR / rel, "PNG")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    _put_bytes(rel, buf.getvalue(), "image/png")
     db["project"]["logo"] = rel
 
 
 # ───────────────────────────── backup ──────────────────────────────
 def make_backup() -> bytes:
     buf = io.BytesIO()
+    s3 = _s3_client()
+    cfg = _r2_cfg()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
-        if DB_FILE.exists():
-            z.write(DB_FILE, "data/project.json")
-        for p in STATIC_DIR.rglob("*"):
-            if p.is_file() and p.name != ".gitkeep":
-                z.write(p, f"static/{p.relative_to(STATIC_DIR).as_posix()}")
+        if s3 and cfg:
+            paginator = s3.get_paginator("list_objects_v2")
+            for page in paginator.paginate(Bucket=cfg["bucket"]):
+                for obj in page.get("Contents", []):
+                    key = obj["Key"]
+                    raw = _get_bytes(key)
+                    if raw is not None:
+                        arcname = key if key == "data/project.json" else f"static/{key}"
+                        z.writestr(arcname, raw)
+        else:
+            if DB_FILE.exists():
+                z.write(DB_FILE, "data/project.json")
+            for p in STATIC_DIR.rglob("*"):
+                if p.is_file() and p.name != ".gitkeep":
+                    z.write(p, f"static/{p.relative_to(STATIC_DIR).as_posix()}")
     return buf.getvalue()
 
 
 def restore_backup(data: bytes) -> None:
+    s3 = _s3_client()
+    cfg = _r2_cfg()
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = z.namelist()
         if "data/project.json" not in names:
@@ -299,15 +413,22 @@ def restore_backup(data: bytes) -> None:
         for n in names:
             if n.endswith("/") or not (n.startswith("static/") or n == "data/project.json"):
                 continue
-            target = (ROOT / n).resolve()
-            if ROOT.resolve() not in target.parents:
-                continue  # cegah path traversal
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(n) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+            raw = z.read(n)
+            if s3 and cfg:
+                if n == "data/project.json":
+                    s3.put_object(Bucket=cfg["bucket"], Key="data/project.json", Body=raw, ContentType="application/json")
+                else:
+                    rel = n.removeprefix("static/")
+                    _put_bytes(rel, raw)
+            else:
+                target = (ROOT / n).resolve()
+                if ROOT.resolve() not in target.parents:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(raw)
 
 
-# ─────────────── cadangan: file disisipkan langsung (data URI) ───────────────
+# ─────────────── cadangan lokal: file disisipkan (data URI) ───────────────
 _MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
          "pdf": "application/pdf"}
 
@@ -324,8 +445,7 @@ class _Budget:
         self.left = int(mb * 1024 * 1024)
 
     def inline(self, rel: str) -> str:
-        """Kembalikan data URI bila masih muat dalam anggaran, kalau tidak string kosong."""
-        if not rel:
+        if not rel or _r2_cfg():
             return ""
         p = STATIC_DIR / rel
         try:
@@ -354,6 +474,7 @@ def build_payload(db: dict) -> dict:
                           "label": h.get("label", ""), "text": h.get("text", ""),
                           "file": url(h.get("file", ""))} for h in s.get("hotspots", [])],
         })
+
     def _pkey(p):
         d, sl = photo_date_slot(p)
         return (d, sl == "sore", p["ts"])
@@ -373,7 +494,7 @@ def build_payload(db: dict) -> dict:
     p = db["project"]
     logo = url(p.get("logo", ""))
     logo_i = thumbs.inline(p["logo"]) if p.get("logo") else ""
-    if not p.get("logo"):  # logo bawaan (assets/logo_hk.png), selalu disisipkan langsung
+    if not p.get("logo"):
         f = ROOT / "assets" / "logo_hk.png"
         if f.exists():
             logo = logo_i = _b64(str(f), f.stat().st_mtime)
