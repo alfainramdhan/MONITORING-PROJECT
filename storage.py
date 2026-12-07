@@ -162,7 +162,6 @@ def fmt_ts(iso: str) -> str:
 
 
 def url(rel: str) -> str:
-    """Hasilkan Presigned URL lewat r2.cloudflarestorage.com (aktif 24 jam, bebas blokir r2.dev)."""
     if not rel:
         return ""
     s3 = _s3_client()
@@ -284,7 +283,8 @@ def photo_date_slot(p: dict) -> tuple[str, str]:
         return now_jkt().date().isoformat(), "pagi"
 
 
-def add_photo(db, data: bytes, caption: str = "", date: str | None = None, slot: str | None = None) -> dict:
+def add_photo(db, data: bytes, caption: str = "", date: str | None = None,
+              slot: str | None = None, floor_id: str = "") -> dict:
     im = _open(data)
     n = now_jkt()
     date = date or n.date().isoformat()
@@ -293,7 +293,8 @@ def add_photo(db, data: bytes, caption: str = "", date: str | None = None, slot:
     _save_jpg(im, f"photos/{pid}.jpg", 2400, 85)
     _save_jpg(im, f"photos/{pid}_t.jpg", 640, 78)
     p = {"id": pid, "file": f"photos/{pid}.jpg", "thumb": f"photos/{pid}_t.jpg",
-         "caption": caption, "ts": n.isoformat(timespec="seconds"), "date": date, "slot": slot}
+         "caption": caption, "ts": n.isoformat(timespec="seconds"), "date": date,
+         "slot": slot, "floor_id": floor_id}
     db["photos"].append(p)
     return p
 
@@ -489,6 +490,7 @@ def build_payload(db: dict) -> dict:
         photos.append({
             "id": p["id"], "src": url(p["file"]), "thumb": url(p["thumb"]),
             "caption": p.get("caption", ""), "date": d, "slot": sl,
+            "floor": p.get("floor_id", ""),
             "label": f"{datetime.fromisoformat(d).strftime('%b %d, %Y')} · {SLOTS[sl]}", "ts": p["ts"],
             "thumbI": thumbs.inline(p["thumb"]), "srcI": pho.inline(p["file"])})
     docs = [{"id": d["id"], "name": d["name"], "href": url(d["file"]),
