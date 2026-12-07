@@ -325,9 +325,7 @@ body:not([data-tab=spatial]) .hud360{display:none!important}
 </div>
 
 <script>
-/* Awalan alamat app: di Streamlit Cloud app berada di /~/+/ , di lokal di / */
 window.BASE = (function(){ try { var p = window.parent.location.pathname; var k = p.indexOf('/~/+/'); return k >= 0 ? p.slice(0, k + 5) : '/'; } catch(e) { return '/'; } })();
-/* Apakah folder static disajikan server? */
 window.STATIC_OK = (function(){ try { var x = new XMLHttpRequest(); x.open('HEAD', BASE + 'app/static/vendor/three.LICENSE.txt', false); x.send(); return x.status === 200 && !/html/i.test(x.getResponseHeader('content-type') || ''); } catch(e) { return false; } })();
 </script>
 <script>/*__THREE__*/</script>
@@ -347,7 +345,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const RAD = Math.PI / 180, DEG = 180 / Math.PI;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
+const isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
 const I = {
   cube:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 12l8.5-4.7M12 12L3.5 7.3M12 12v9.5"/></svg>',
@@ -453,7 +451,15 @@ stage.appendChild(renderer.domElement);
 const maxTex = renderer.capabilities.maxTextureSize;
 const camera = new THREE.PerspectiveCamera(75, 1, .1, 1100);
 const geo = new THREE.SphereGeometry(500, 72, 48); geo.scale(-1, 1, 1);
-const mkScene = () => { const m = new THREE.MeshBasicMaterial({color:0x222a38}); const s = new THREE.Scene(); s.add(new THREE.Mesh(geo, m)); s.userData.mat = m; return s; };
+const mkScene = () => {
+  const m = new THREE.MeshBasicMaterial({color:0x222a38});
+  const mesh = new THREE.Mesh(geo, m);
+  const s = new THREE.Scene();
+  s.add(mesh);
+  s.userData.mat = m;
+  s.userData.mesh = mesh;
+  return s;
+};
 const sceneA = mkScene(), sceneB = mkScene();
 let W = 1, H = 1;
 function resize() {
@@ -487,11 +493,20 @@ function loadTex(url) {
 const pickUrl = c => (isTouch || maxTex < 8192) && c.srcLo ? c.srcLo : c.src;
 async function setScene(sc, cap, showLoader = true) {
   const my = sc.userData.tok = (sc.userData.tok || 0) + 1;
-  if (cap.demo) { sc.userData.mat.map = demoTexture(); sc.userData.mat.color.set(0xffffff); sc.userData.mat.needsUpdate = true; return; }
+  if (cap.demo) {
+    sc.userData.mesh.rotation.set(0, 0, 0);
+    sc.userData.mat.map = demoTexture(); sc.userData.mat.color.set(0xffffff); sc.userData.mat.needsUpdate = true;
+    return;
+  }
   if (showLoader) $('#load').classList.add('on');
   try {
     const t = await loadTex(pickUrl(cap));
     if (my !== sc.userData.tok) return;
+    if (t.image && t.image.height > t.image.width) {
+      sc.userData.mesh.rotation.set(0, 0, Math.PI / 2);
+    } else {
+      sc.userData.mesh.rotation.set(0, 0, 0);
+    }
     sc.userData.mat.map = t; sc.userData.mat.color.set(0xffffff); sc.userData.mat.needsUpdate = true;
   } catch (e) { toast('Gagal memuat foto 360°: ' + pickUrl(cap), 6000); }
   finally { if (my === sc.userData.tok) $('#load').classList.remove('on'); }
@@ -521,7 +536,8 @@ let gyro = {on:false, have:false, base:null}, devQ = new THREE.Quaternion();
 const gyroActive = () => gyro.on && gyro.have && gyro.base !== null;
 function onOrient(e) {
   if (e.alpha == null || e.beta == null) return;
-  const o = (screen.orientation ? screen.orientation.angle : (window.orientation || 0)) * RAD;
+  const ang = screen.orientation ? screen.orientation.angle : (typeof window.orientation === 'number' ? window.orientation : (W > H ? 90 : 0));
+  const o = ang * RAD;
   const eu = new THREE.Euler(e.beta * RAD, e.alpha * RAD, -e.gamma * RAD, 'YXZ');
   devQ.setFromEuler(eu);
   devQ.multiply(new THREE.Quaternion(-Math.sqrt(.5), 0, 0, Math.sqrt(.5)));
@@ -538,8 +554,8 @@ async function toggleGyro() {
   }
   gyro = {on:true, have:false, base:null};
   window.addEventListener('deviceorientation', onOrient, true);
-  $('#gyroB').classList.add('on'); toast('Mode gyro aktif — gerakkan HP untuk melihat sekeliling');
-  setTimeout(() => { if (gyro.on && !gyro.have) { toast('Sensor gyro tidak terbaca (perlu HP + HTTPS)'); stopGyro(false); } }, 1800);
+  $('#gyroB').classList.add('on'); toast('Mode gyro aktif — gerakkan perangkat untuk melihat sekeliling');
+  setTimeout(() => { if (gyro.on && !gyro.have) { toast('Sensor gyro tidak terbaca'); stopGyro(false); } }, 1800);
 }
 function stopGyro(msg) {
   if (gyroActive()) { const d = camera.getWorldDirection(new THREE.Vector3()); lon = Math.atan2(-d.z, -d.x) * DEG; lat = Math.asin(clamp(d.y, -1, 1)) * DEG; }
