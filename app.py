@@ -55,6 +55,28 @@ st.markdown(CSS_FULLSCREEN, unsafe_allow_html=True)
 
 
 # ───────────────────────── util UI ─────────────────────────
+def _ensure_default_floors(db: dict) -> None:
+    """Pastikan Lantai 1-5 serta Facade dan Kawasan selalu tersedia."""
+    floors = db.setdefault("floors", [])
+    existing_names = {f.get("name", "").strip().lower() for f in floors}
+    existing_ids = {f.get("id", "").strip() for f in floors}
+    defaults = [
+        ("f1", "Lantai 1"),
+        ("f2", "Lantai 2"),
+        ("f3", "Lantai 3"),
+        ("f4", "Lantai 4"),
+        ("f5", "Lantai 5"),
+        ("facade_kawasan", "Facade dan Kawasan"),
+    ]
+    changed = False
+    for fid, fname in defaults:
+        if fname.lower() not in existing_names and fid not in existing_ids:
+            floors.append({"id": fid, "name": fname, "plan": "", "invert": True})
+            changed = True
+    if changed:
+        sto.save_db(db)
+
+
 def render_viewer(html: str) -> None:
     if hasattr(st, "iframe"):
         st.iframe(html, height=800)
@@ -154,7 +176,7 @@ def admin_panel(db: dict) -> None:
                      "timeline & bisa dibandingkan (Compare). Kosongkan untuk pakai nama file.",
             )
             c1, c2 = st.columns(2)
-            fid = c1.selectbox("Lantai", floor_ids, format_func=floor_label, key="sc_floor")
+            fid = c1.selectbox("Lantai / Area", floor_ids, format_func=floor_label, key="sc_floor")
             d = c2.date_input("Tanggal pengambilan", value=sto.now_jkt().date())
             ok = st.form_submit_button("⬆️ Upload foto 360°")
         if ok:
@@ -186,7 +208,7 @@ def admin_panel(db: dict) -> None:
                     nt = st.text_input("Nama titik", s["title"])
                     c1, c2 = st.columns(2)
                     idx = floor_ids.index(s["floor_id"]) if s["floor_id"] in floor_ids else 0
-                    nf = c1.selectbox("Lantai", floor_ids, index=idx, format_func=floor_label)
+                    nf = c1.selectbox("Lantai / Area", floor_ids, index=idx, format_func=floor_label)
                     nd = c2.date_input("Tanggal", value=date.fromisoformat(s["date"]))
                     x = st.slider("Posisi X di denah (%)", 0.0, 100.0, float(s["x"]))
                     y = st.slider("Posisi Y di denah (%)", 0.0, 100.0, float(s["y"]))
@@ -238,7 +260,7 @@ def admin_panel(db: dict) -> None:
         with st.form("f_photo", clear_on_submit=True):
             files = st.file_uploader("Foto dokumentasi", type=["jpg", "jpeg", "png", "webp"],
                                      accept_multiple_files=True, key="up_photo")
-            pfid = st.selectbox("Lantai", floor_ids, format_func=floor_label, key="ph_floor")
+            pfid = st.selectbox("Lantai / Area", floor_ids, format_func=floor_label, key="ph_floor")
             c1, c2 = st.columns(2)
             pdate = c1.date_input("Tanggal", value=sto.now_jkt().date(), key="ph_date")
             pslot = c2.radio("Waktu", ["pagi", "sore"], horizontal=True, format_func=str.title,
@@ -278,18 +300,18 @@ def admin_panel(db: dict) -> None:
 
     # ---- denah ----
     with tdenah:
-        st.caption("Denah per lantai (PNG/JPG). Titik hijau & kerucut pandang tampil di pojok kiri bawah viewer.")
+        st.caption("Denah per lantai / area (PNG/JPG). Titik hijau & kerucut pandang tampil di pojok kiri bawah viewer.")
         with st.form("f_floor", clear_on_submit=True):
-            nm = st.text_input("Nama lantai", placeholder="Lt.3")
+            nm = st.text_input("Nama lantai / area", placeholder="Lt.3 atau Facade dan Kawasan")
             pl = st.file_uploader("Gambar denah", type=["png", "jpg", "jpeg", "webp"], key="up_plan")
             inv = st.checkbox("Garis gelap di atas putih → balik jadi putih (cocok untuk tampilan glass)", True)
-            ok = st.form_submit_button("➕ Tambah lantai")
+            ok = st.form_submit_button("➕ Tambah lantai / area")
         if ok:
             if not nm.strip():
-                st.warning("Isi nama lantai.")
+                st.warning("Isi nama lantai / area.")
             else:
                 sto.add_floor(db, nm.strip(), pl.getvalue() if pl else None, inv)
-                commit(db, "Lantai ditambahkan")
+                commit(db, "Lantai / area ditambahkan")
         for f in db["floors"]:
             c1, c2 = st.columns([5, 1])
             c1.write(f"🗺️ {f['name']} {'(dengan denah)' if f['plan'] else '(tanpa gambar)'}")
@@ -335,6 +357,7 @@ def admin_panel(db: dict) -> None:
 
 # ───────────────────────── main ─────────────────────────
 db = sto.load_db()
+_ensure_default_floors(db)
 
 if ADMIN_MODE:
     with st.sidebar:
