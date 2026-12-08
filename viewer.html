@@ -432,9 +432,19 @@ let activeFloor = spots[0]?.floor ?? '';
 let floorDates = [];
 let curDate = 0, curCap = null, tab = 'spatial', compare = false, playing = false, floorBarOpen = true;
 
+function getFloorCaptures(fl) {
+  const items = [];
+  spots.forEach((sp, si) => {
+    if (sp.floor === fl) {
+      sp.caps.forEach(cap => items.push({si, sp, cap, date: cap.date}));
+    }
+  });
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.sp.title.localeCompare(b.sp.title, undefined, {numeric:true}));
+  return items;
+}
+
 function getFloorDates(fl) {
-  const flSpots = spots.filter(s => s.floor === fl);
-  const d = [...new Set(flSpots.flatMap(s => s.caps.map(c => c.date)))].sort();
+  const d = [...new Set(getFloorCaptures(fl).map(x => x.date))].sort();
   return d.length ? d : [new Date().toISOString().slice(0, 10)];
 }
 floorDates = getFloorDates(activeFloor);
@@ -485,19 +495,20 @@ function renderFloorBar() {
 }
 
 function selectFloor(fid) {
-  const flSpots = spots.filter(s => s.floor === fid);
-  if (!flSpots.length) {
+  const caps = getFloorCaptures(fid);
+  if (!caps.length) {
     const flName = floorOf(fid)?.name || 'Lantai ini';
     return toast(`Belum ada foto 360° untuk ${flName}`);
   }
   activeFloor = fid;
-  curSpot = spots.indexOf(flSpots[0]);
   floorDates = getFloorDates(activeFloor);
   curDate = Math.max(0, floorDates.length - 1);
+  const latest = caps[caps.length - 1];
+  curSpot = latest.si;
   lon = 0; lat = 0;
   renderFloorBar();
   buildTimeline();
-  applyCapture(true);
+  applyCapture(true, latest.cap);
 }
 
 /* ============ tabs ============ */
@@ -755,35 +766,50 @@ function goSpot(i) {
   applyCapture(true);
 }
 
-async function applyCapture(rebuild) {
-  const sp = spots[curSpot], targetDate = floorDates[curDate] || sp.caps[0].date;
-  const cap = capFor(sp, targetDate);
+function resolveCaptureForDate(targetDate) {
+  const sp = spots[curSpot];
+  const exactInCur = sp.caps.find(c => c.date === targetDate);
+  if (exactInCur) return {si: curSpot, cap: exactInCur};
+
+  const flCaps = getFloorCaptures(activeFloor);
+  const exactInFloor = flCaps.find(x => x.date === targetDate);
+  if (exactInFloor) return {si: exactInFloor.si, cap: exactInFloor.cap};
+
+  return {si: curSpot, cap: capFor(sp, targetDate)};
+}
+
+async function applyCapture(rebuild, explicitCap = null) {
+  const targetDate = floorDates[curDate] || spots[curSpot].caps[0].date;
+  let cap = explicitCap;
+  if (!cap) {
+    const resolved = resolveCaptureForDate(targetDate);
+    curSpot = resolved.si;
+    cap = resolved.cap;
+  }
+  const sp = spots[curSpot];
   const changed = cap !== curCap; curCap = cap;
   const flName = floorOf(sp.floor)?.name || (sp.demo ? 'Demo' : 'Umum');
   $('#chip').textContent = `${flName} · ${sp.title}${demo ? '' : ' · ' + fmtDate(cap.date)}`;
   if (rebuild || changed) { buildHotspots(); }
-  if (rebuild) buildFloor();
+  if (rebuild || changed) buildFloor();
   if (changed || rebuild) { stage.classList.add('fade'); await setScene(sceneA, cap); stage.classList.remove('fade'); }
   if (compare) await refreshCompare();
 }
 
 function stepDate(d) {
-  const sp = spots[curSpot];
-  const spDates = sp && sp.caps.length > 1 ? sp.caps.map(c => c.date) : floorDates;
-  if (spDates.length < 2) {
-    return toast('Hanya ada satu tanggal foto pada lantai ini');
+  const flCaps = getFloorCaptures(activeFloor);
+  if (flCaps.length < 2) {
+    return toast('Hanya ada satu foto 360° pada lantai ini');
   }
-  const activeD = floorDates[curDate];
-  let idx = spDates.indexOf(activeD);
-  if (idx < 0) idx = spDates.findIndex(dt => dt >= activeD);
-  if (idx < 0) idx = spDates.length - 1;
-  const nextIdx = (idx + d + spDates.length) % spDates.length;
-  const nextDateStr = spDates[nextIdx];
-  const newFloorDateIdx = floorDates.indexOf(nextDateStr);
-  curDate = newFloorDateIdx >= 0 ? newFloorDateIdx : clamp(curDate + d, 0, floorDates.length - 1);
+  let idx = flCaps.findIndex(x => x.cap === curCap);
+  if (idx < 0) idx = flCaps.findIndex(x => x.date === floorDates[curDate]);
+  if (idx < 0) idx = flCaps.length - 1;
+  const next = flCaps[(idx + d + flCaps.length) % flCaps.length];
+  curSpot = next.si;
+  const dIdx = floorDates.indexOf(next.date);
+  if (dIdx >= 0) curDate = dIdx;
   updTimelineUI();
-  applyCapture(false);
-  buildFloor();
+  applyCapture(false, next.cap);
 }
 
 $('#prev').onclick = () => stepDate(-1);
@@ -810,13 +836,13 @@ function updTimelineUI() {
   pop.style.left = (th / 2 + p / 100 * (tw - th)) + 'px';
   pop.textContent = floorDates[curDate] ? fmtDate(floorDates[curDate]) : '—';
 }
-rng.oninput = () => { curDate = +rng.value; updTimelineUI(); applyCapture(false); buildFloor(); };
+rng.oninput = () => { curDate = +rng.value; updTimelineUI(); applyCapture(false); };
 function togglePlay() {
   if (floorDates.length < 2) return toast('Butuh minimal 2 tanggal foto pada lantai ini untuk memutar timeline');
   playing = !playing; $('#play').innerHTML = playing ? I.pause : I.play;
   clearInterval(togglePlay._t);
   if (playing) { if (curDate >= floorDates.length - 1) { curDate = 0; } togglePlay._t = setInterval(() => {
-    curDate = (curDate + 1) % floorDates.length; updTimelineUI(); applyCapture(false); buildFloor();
+    curDate = (curDate + 1) % floorDates.length; updTimelineUI(); applyCapture(false);
   }, 2200); }
 }
 $('#play').onclick = togglePlay;
@@ -825,16 +851,19 @@ addEventListener('resize', () => setTimeout(updTimelineUI, 60));
 /* ============ compare ============ */
 let cmpX = .5;
 async function refreshCompare() {
-  const sp = spots[curSpot], first = sp.caps[0];
+  const flCaps = getFloorCaptures(activeFloor);
+  const sp = spots[curSpot];
+  const first = sp.caps.length >= 2 ? sp.caps[0] : (flCaps[0]?.cap || sp.caps[0]);
   $('#cl1').textContent = 'Before · ' + fmtDate(first.date); $('#cl2').textContent = 'After · ' + fmtDate(curCap.date);
   await setScene(sceneB, first, false);
 }
 async function toggleCompare(force) {
   const want = force === undefined ? !compare : force;
   if (want) {
+    const flCaps = getFloorCaptures(activeFloor);
     const sp = spots[curSpot];
-    if (sp.demo || sp.caps.length < 2) { toast('Belum ada foto pembanding — upload foto di titik yang sama dengan tanggal berbeda'); return; }
-    if (sp.caps[0] === curCap) { toast('Geser timeline atau klik panah kanan/kiri ke tanggal berbeda untuk membandingkan'); }
+    if (sp.demo || flCaps.length < 2) { toast('Belum ada foto pembanding — upload foto dengan tanggal berbeda pada lantai ini'); return; }
+    if (flCaps[0].cap === curCap) { toast('Geser timeline atau klik panah kanan/kiri ke tanggal berbeda untuk membandingkan'); }
   }
   compare = want; document.body.classList.toggle('cmp', compare); $('#cmpb').classList.toggle('on', compare);
   if (compare) { $('#div').style.left = (cmpX * 100) + '%'; await refreshCompare(); }
