@@ -293,7 +293,7 @@ body:not([data-tab=spatial]) .hud360{display:none!important}
 
   <div id="sub" class="hud360">
     <div class="chip glass" id="chip"></div>
-    <button class="rbtn glass" id="gyroB" title="Mode gyro (HP)" style="display:none"></button>
+    <button class="rbtn glass" id="gyroB" title="Mode gyro (HP/iPad)" style="display:none"></button>
     <button class="rbtn glass" id="fsB" title="Layar penuh"></button>
   </div>
 
@@ -541,6 +541,27 @@ function onOrient(e) {
   gyro.have = true;
   if (gyro.base === null) { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(devQ); gyro.base = Math.atan2(-f.z, -f.x) * DEG; }
 }
+async function startGyroAuto() {
+  if (gyro.on || typeof DeviceOrientationEvent === 'undefined') return;
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+    const unlock = async () => {
+      document.removeEventListener('pointerdown', unlock, true);
+      if (gyro.on) return;
+      try {
+        if (await DeviceOrientationEvent.requestPermission() === 'granted') {
+          gyro = {on:true, have:false, base:null};
+          window.addEventListener('deviceorientation', onOrient, true);
+          $('#gyroB').classList.add('on');
+        }
+      } catch (e) {}
+    };
+    document.addEventListener('pointerdown', unlock, true);
+    return;
+  }
+  gyro = {on:true, have:false, base:null};
+  window.addEventListener('deviceorientation', onOrient, true);
+  $('#gyroB').classList.add('on');
+}
 async function toggleGyro() {
   if (gyro.on) return stopGyro(true);
   if (typeof DeviceOrientationEvent === 'undefined') return toast('Perangkat ini tidak mendukung gyro');
@@ -646,7 +667,7 @@ $('#fpX').onclick = () => $('#fp').classList.toggle('big');
 
 /* ============ spots / captures ============ */
 function goSpot(i) {
-  curSpot = (i + spots.length) % spots.length; lon = 0; lat = 0; stopGyro(false);
+  curSpot = (i + spots.length) % spots.length; lon = 0; lat = 0;
   applyCapture(true);
 }
 async function applyCapture(rebuild) {
@@ -742,7 +763,17 @@ function buildGallery() {
   const g = $('#vg'), P = D.photos;
   const floorList = D.floors.length
     ? D.floors.map(f => ({id: f.id, name: f.name}))
-    : ['Lantai 1', 'Lantai 2', 'Lantai 3', 'Lantai 4', 'Lantai 5'].map((n, i) => ({id: 'f' + (i + 1), name: n}));
+    : [
+        {id: 'f1', name: 'Lantai 1'},
+        {id: 'f2', name: 'Lantai 2'},
+        {id: 'f3', name: 'Lantai 3'},
+        {id: 'f4', name: 'Lantai 4'},
+        {id: 'f5', name: 'Lantai 5'},
+        {id: 'facade_kawasan', name: 'Facade dan Kawasan'}
+      ];
+  if (!floorList.some(f => f.id === 'facade_kawasan' || f.name.toLowerCase() === 'facade dan kawasan')) {
+    floorList.push({id: 'facade_kawasan', name: 'Facade dan Kawasan'});
+  }
   if (P.some(p => !p.floor || !floorList.some(f => f.id === p.floor))) {
     floorList.push({id: '', name: 'Umum / Belum Dipilih'});
   }
@@ -751,7 +782,7 @@ function buildGallery() {
 
   let head = '', body = '';
   if (gs.floor === null) {
-    head = `<div class="vh"><h2>Gallery <span class="cnt">· ${P.length} foto · ${floorList.length} lantai</span></h2></div>`;
+    head = `<div class="vh"><h2>Gallery <span class="cnt">· ${P.length} foto · ${floorList.length} folder</span></h2></div>`;
     body = `<div class="fg">${floorList.map(fl => {
       const a = P.filter(p => (p.floor || '') === fl.id);
       return folderHTML(`data-f="${esc(fl.id)}"`, fl.name, a.length ? `${a.length} foto` : 'Kosong', a[0] && a[0].thumb);
@@ -841,6 +872,7 @@ function frame() {
 /* ============ init ============ */
 buildGallery(); buildDocs(); buildTimeline();
 (async () => { curDate = Math.max(0, dates.length - 1); await applyCapture(true); buildTimeline(); setTimeout(updTimelineUI, 100); })();
+if (isTouch) startGyroAuto();
 frame();
 </script>
 </body>
